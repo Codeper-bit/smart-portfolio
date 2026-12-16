@@ -1,6 +1,6 @@
 fastapi
-uvicorn
-PyMuPDF
+uvicorn[standard]
 groq
-python-dotenv
-reportlab
+pydantic
+pydantic-settings
+asyncpg
