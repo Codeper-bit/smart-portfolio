@@ -1,3 +1,4 @@
+import os
 import logging
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,9 @@ logger = logging.getLogger("xion")
 logging.basicConfig(level=logging.INFO)
 
 client = AsyncGroq(api_key=env_config.groq_api_key)
+
+origins = os.getenv("ALLOWED_ORIGINS",
+                    "https://smartportfolio-rust.vercel.app").split(",")
 
 SYSTEM_PROMPT = """You are Xion, the official AI portfolio assistant for CODEPER-BIT.
 
@@ -44,7 +48,7 @@ app = FastAPI(title="Xion Portfolio Assistant", lifespan=lifespan)
 # Setup CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip().rstrip("/") for o in origins],
     allow_credentials=False,  # credentials cannot be combined with a wildcard origin
     allow_methods=["*"],
     allow_headers=["*"],
