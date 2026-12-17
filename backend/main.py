@@ -1,13 +1,14 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from groq import AsyncGroq
 from pydantic import BaseModel, Field
 
 from app.config import env_config
 from app.database import create_conn, search_postgres_db, store_info
+from app.project_image import get_project_image
 
 logger = logging.getLogger("xion")
 logging.basicConfig(level=logging.INFO)
@@ -40,14 +41,6 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Xion Portfolio Assistant", lifespan=lifespan)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Initializes database tables and default records on Render boot
-    await init_db()
-    yield
-
-app = FastAPI(lifespan=lifespan)
-
 # Setup CORS
 app.add_middleware(
     CORSMiddleware,
@@ -65,6 +58,17 @@ class PortfolioQuery(BaseModel):
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+@app.get("/project-image")
+async def project_image(
+    response: Response,
+    url: str = Query(min_length=8, max_length=2048),
+):
+    """Return the og:image preview for a project URL: {"image": "https://..." | null}."""
+    image = await get_project_image(url)
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return {"image": image}
 
 
 @app.post("/ask_xion")
