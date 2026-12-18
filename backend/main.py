@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.config import env_config
 from app.database import create_conn, search_postgres_db, store_info
 from app.project_image import get_project_image
+from fastapi.responses import StreamingResponse
 
 logger = logging.getLogger("xion")
 logging.basicConfig(level=logging.INFO)
@@ -17,7 +18,7 @@ logging.basicConfig(level=logging.INFO)
 client = AsyncGroq(api_key=env_config.groq_api_key)
 
 origins = os.getenv("ALLOWED_ORIGINS",
-                    "https://smartportfolio-rust.vercel.app").split(",")
+                    "http://localhost:5173").split(",")
 
 SYSTEM_PROMPT = """You are Xion, the official AI portfolio assistant for CODEPER-BIT.
 
@@ -75,27 +76,34 @@ async def project_image(
     return {"image": image}
 
 
-@app.post("/ask_xion")
-async def ask_portfolio_ai(ask: PortfolioQuery, request: Request):
-    message = ask.user_message.strip()
-    if not message:
-        raise HTTPException(status_code=422, detail="Message cannot be empty.")
+@app.post("/ask_xion_stream")
+async def ask_xion_stream(ask: PortfolioQuery, request: Request):
+    async def token_generator():
+        message = ask.user_message.strip()
+        if not message:
+            raise HTTPException(
+                status_code=422, detail="Message cannot be empty.")
+        try:
+            portfolio = await search_postgres_db(request.app.state.db_pool)
+            stream = await client.chat.completions.create(
+                model=env_config.groq_model,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT.format(
+                        portfolio=portfolio)},
+                    {"role": "user", "content": message},
+                ],
+                stream=True,
+            )
+            async for chunk in stream:
+                text = chunk.choices[0].delta.content
+                if text:
+                    yield text
+        except Exception as e:
+            print("Stream error:", e)
+            yield "\n\nSorry, something went wrong while generating the reply."
 
-    try:
-        portfolio = await search_postgres_db(request.app.state.db_pool)
-        response = await client.chat.completions.create(
-            model=env_config.groq_model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT.format(
-                    portfolio=portfolio)},
-                {"role": "user", "content": message},
-            ],
-            temperature=0.2,
-        )
-        return {"reply": response.choices[0].message.content}
-    except Exception:
-        logger.exception("Failed to answer portfolio question")
-        raise HTTPException(
-            status_code=500,
-            detail="Something went wrong while processing your request.",
-        )
+    return StreamingResponse(
+        token_generator(),
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+    )

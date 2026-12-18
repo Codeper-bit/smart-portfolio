@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-// Set VITE_API_URL in production (Vercel); falls back to local FastAPI for development.
 const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
 export default function Xion() {
@@ -27,55 +26,53 @@ export default function Xion() {
     "How many years of experience does Codeper-bit have?",
   ];
 
-  // Core function: Sends user query to FastAPI backend
+  // Core function: sends the user query to the FastAPI backend and streams the reply
   const handleSendMessage = async (textToSend) => {
     const query = textToSend || askxion;
     if (!query.trim() || isLoading) return;
 
-    // 1. Add User Message to UI
+    // 1. Add user message to UI
     const userMsg = { id: Date.now(), sender: "user", text: query };
     setMessages((prev) => [...prev, userMsg]);
     setAskxion("");
     setIsLoading(true);
 
+    const aiId = Date.now() + 1;
+
     try {
-      // 2. Post to FastAPI backend
-      const response = await fetch(`${API_URL}/ask_xion`, {
+      const response = await fetch(`${API_URL}/ask_xion_stream`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          user_message: query, // Must match 'user_message' in PortfolioQuery!
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user_message: query }),
       });
 
       if (!response.ok) {
         throw new Error(`Server returned status ${response.status}`);
       }
 
-      const result = await response.json();
+      // Add the empty AI bubble, then fill it as chunks arrive
+      setMessages((prev) => [...prev, { id: aiId, sender: "ai", text: "" }]);
+      setIsLoading(false);
 
-      // 3. Extract 'reply' key matching the FastAPI response
-      const aiReplyText =
-        result.reply || result.error || "No reply returned from server.";
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
 
-      const aiMsg = {
-        id: Date.now() + 1,
-        sender: "ai",
-        text: aiReplyText,
-      };
-      setMessages((prev) => [...prev, aiMsg]);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        setMessages((prev) =>
+          prev.map((m) => (m.id === aiId ? { ...m, text: m.text + chunk } : m))
+        );
+      }
     } catch (error) {
       console.error("Error communicating with backend:", error);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: Date.now() + 1,
-          sender: "ai",
-          text: "⚠️ Connection error.",
-        },
-      ]);
+      const errText = "Sorry, I couldn't reach the server. Please try again.";
+      setMessages((prev) =>
+        prev.some((m) => m.id === aiId)
+          ? prev.map((m) => (m.id === aiId ? { ...m, text: m.text || errText } : m))
+          : [...prev, { id: aiId, sender: "ai", text: errText }]
+      );
     } finally {
       setIsLoading(false);
     }
@@ -188,12 +185,14 @@ export default function Xion() {
                   <div
                     className={`max-w-[85%] sm:max-w-[80%] p-3 sm:p-4 rounded-2xl text-sm leading-relaxed ${msg.sender === "user"
                       ? "bg-indigo-600 text-white rounded-br-sm"
-                      : "bg-slate-900 border border-slate-800 text-slate-200 rounded-bl-sm whitespace-pre-wrap"
+                      : "bg-slate-900 border border-slate-800 text-slate-200 rounded-bl-sm markdown"
                       }`}
-                  >{msg.sender === "ai" ? (
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
-                  )
-                    : (
+                  >
+                    {msg.sender === "ai" ? (
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {msg.text}
+                      </ReactMarkdown>
+                    ) : (
                       msg.text
                     )}
                   </div>
